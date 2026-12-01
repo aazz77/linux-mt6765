@@ -1664,6 +1664,14 @@ static void msdc_set_buswidth(struct msdc_host *host, u32 width)
 	dev_dbg(host->dev, "Bus Width = %d", width);
 }
 
+/* X606F: vendor DTB has no pinctrl states; skip selects when unavailable. */
+static int msdc_pinctrl_select(struct msdc_host *host, struct pinctrl_state *st)
+{
+	if (!host->pinctrl || !st || IS_ERR(st))
+		return 0;
+	return pinctrl_select_state(host->pinctrl, st);
+}
+
 static int msdc_ops_switch_volt(struct mmc_host *mmc, struct mmc_ios *ios)
 {
 	struct msdc_host *host = mmc_priv(mmc);
@@ -1685,9 +1693,9 @@ static int msdc_ops_switch_volt(struct mmc_host *mmc, struct mmc_ios *ios)
 
 		/* Apply different pinctrl settings for different signal voltage */
 		if (ios->signal_voltage == MMC_SIGNAL_VOLTAGE_180)
-			pinctrl_select_state(host->pinctrl, host->pins_uhs);
+			msdc_pinctrl_select(host, host->pins_uhs);
 		else
-			pinctrl_select_state(host->pinctrl, host->pins_default);
+			msdc_pinctrl_select(host, host->pins_default);
 	}
 	return 0;
 }
@@ -1757,7 +1765,7 @@ static void msdc_enable_sdio_irq(struct mmc_host *mmc, int enb)
 			 * Since the current pinstate is pins_uhs, to ensure pinctrl select take
 			 * affect successfully, we change the pinstate to pins_eint firstly.
 			 */
-			pinctrl_select_state(host->pinctrl, host->pins_eint);
+			msdc_pinctrl_select(host, host->pins_eint);
 			ret = dev_pm_set_dedicated_wake_irq_reverse(host->dev, host->eint_irq);
 
 			if (ret) {
@@ -1768,7 +1776,7 @@ static void msdc_enable_sdio_irq(struct mmc_host *mmc, int enb)
 				dev_dbg(host->dev, "SDIO eint irq: %d!\n", host->eint_irq);
 			}
 
-			pinctrl_select_state(host->pinctrl, host->pins_uhs);
+			msdc_pinctrl_select(host, host->pins_uhs);
 		} else {
 			dev_pm_clear_wake_irq(host->dev);
 		}
@@ -3050,21 +3058,31 @@ static int msdc_drv_probe(struct platform_device *pdev)
 	if (host->irq < 0)
 		return host->irq;
 
+	/*
+	 * X606F vendor DTB has NO standard pinctrl-names/pinctrl-0 on the
+	 * msdc nodes -- it uses private pinctl/pinctl_hs200 phandles instead
+	 * (LK configures the pins before jumping to the kernel).  Mainline
+	 * mtk-sd treated these states as mandatory and never probed.  Make
+	 * them optional so the controller can come up with LK's pin setup.
+	 */
 	host->pinctrl = devm_pinctrl_get(&pdev->dev);
-	if (IS_ERR(host->pinctrl))
-		return dev_err_probe(&pdev->dev, PTR_ERR(host->pinctrl),
-				     "Cannot find pinctrl");
-
-	host->pins_default = pinctrl_lookup_state(host->pinctrl, "default");
-	if (IS_ERR(host->pins_default)) {
-		dev_err(&pdev->dev, "Cannot find pinctrl default!\n");
-		return PTR_ERR(host->pins_default);
+	if (IS_ERR(host->pinctrl)) {
+		dev_warn(&pdev->dev, "no pinctrl (using LK pin setup)\n");
+		host->pinctrl = NULL;
 	}
 
-	host->pins_uhs = pinctrl_lookup_state(host->pinctrl, "state_uhs");
-	if (IS_ERR(host->pins_uhs)) {
-		dev_err(&pdev->dev, "Cannot find pinctrl uhs!\n");
-		return PTR_ERR(host->pins_uhs);
+	if (host->pinctrl) {
+		host->pins_default = pinctrl_lookup_state(host->pinctrl, "default");
+		if (IS_ERR(host->pins_default)) {
+			dev_warn(&pdev->dev, "no pinctrl default\n");
+			host->pins_default = NULL;
+		}
+
+		host->pins_uhs = pinctrl_lookup_state(host->pinctrl, "state_uhs");
+		if (IS_ERR(host->pins_uhs)) {
+			dev_warn(&pdev->dev, "no pinctrl uhs\n");
+			host->pins_uhs = NULL;
+		}
 	}
 
 	/* Support for SDIO eint irq ? */
@@ -3325,7 +3343,7 @@ static int msdc_runtime_suspend(struct device *dev)
 	if (sdio_irq_claimed(mmc)) {
 		if (host->pins_eint) {
 			disable_irq(host->irq);
-			pinctrl_select_state(host->pinctrl, host->pins_eint);
+			msdc_pinctrl_select(host, host->pins_eint);
 		}
 
 		__msdc_enable_sdio_irq(host, 0);
@@ -3351,7 +3369,7 @@ static int msdc_runtime_resume(struct device *dev)
 	msdc_restore_reg(host);
 
 	if (sdio_irq_claimed(mmc) && host->pins_eint) {
-		pinctrl_select_state(host->pinctrl, host->pins_uhs);
+		msdc_pinctrl_select(host, host->pins_uhs);
 		enable_irq(host->irq);
 	}
 
