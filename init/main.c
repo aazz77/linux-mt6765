@@ -985,6 +985,44 @@ static void __init xmark(unsigned long stage)
 	x606f_boot_marker(0x53540000UL | stage);
 }
 
+/*
+ * X606F: LK enables the toprgu HW watchdog (~30s) before jumping to the
+ * kernel.  The in-tree mtk_wdt driver is supposed to take it over and let
+ * watchdog core's hrtimer feed it, but on this board that is not happening
+ * (the driver's NONRST_REG2 breadcrumb never appears) and the board resets
+ * every ~22s even though the kernel is healthy and idle.
+ *
+ * Kill the bootloader-started dog outright here, right after mm_core_init()
+ * (so ioremap() is available), so the kernel is no longer reset.  Park a
+ * magic word in WDT_NONRST_REG2 (0x1000701c): the vendor (TWRP) kernel dumps
+ * this register at boot, giving us a side channel to confirm this ran and
+ * to see whether mtk_wdt_probe later overwrote it.
+ *   "wdtk" = we disabled the dog here; mtk_wdt_probe never ran
+ *   "good"/"regd" = mtk_wdt_probe took over afterwards
+ */
+static void __init x606f_quiesce_wdt(void)
+{
+	void __iomem *base;
+	u32 mode;
+
+	/* Called right after mm_core_init(), so vmalloc_init() has run and
+	 * plain ioremap() is available. */
+	base = ioremap(0x10007000, 0x1000);
+	if (!base)
+		return;
+
+	/* WDT_NONRST_REG2: "wdtk" - early quiesce reached */
+	writel(0x7764746bU, base + 0x1c);
+
+	/* WDT_MODE: clear EN (key 0x22000000) */
+	mode = readl(base + 0x00);
+	mode &= ~0x1;
+	mode |= 0x22000000;
+	writel(mode, base + 0x00);
+
+	iounmap(base);
+}
+
 asmlinkage __visible __init __no_sanitize_address __noreturn __no_stack_protector
 void start_kernel(void)
 {
@@ -1051,6 +1089,7 @@ void start_kernel(void)
 	sort_main_extable();
 	trap_init();
 	mm_core_init();
+	x606f_quiesce_wdt();	/* X606F: stop the LK-started HW watchdog */
 	maple_tree_init();
 	poking_init();
 	ftrace_init();
