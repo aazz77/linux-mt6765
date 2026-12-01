@@ -24,6 +24,27 @@ mount -t devtmpfs devtmpfs /dev 2>/dev/null || mount -t tmpfs tmpfs /dev 2>/dev/
 [ -e /dev/tty ]     || $BB mknod /dev/tty    c 5 0 2>/dev/null
 echo "INIT: dev ready"
 
+# If eMMC is up, leave a userspace proof in the safe tail of the "misc"
+# partition (offset 4096 is past the bootloader command area).  Recovery
+# can read it back with: dd if=/dev/block/by-name/misc bs=1 skip=4096 count=27
+MISC=
+[ -e /dev/block/by-name/misc ] && MISC=/dev/block/by-name/misc
+if [ -z "$MISC" ]; then
+    for p in /sys/class/block/mmcblk0p*; do
+        [ -r "$p/uevent" ] || continue
+        if grep -q "PARTNAME=misc" "$p/uevent" 2>/dev/null; then
+            MISC="/dev/${p##*/}"
+            break
+        fi
+    done
+fi
+if [ -n "$MISC" ] && [ -w "$MISC" ]; then
+    printf 'X606F_MAINLINE_USERSPACE_OK' | $BB dd of="$MISC" bs=1 seek=4096 conv=notrunc 2>/dev/null
+    echo "INIT: wrote misc userspace marker via $MISC"
+else
+    echo "INIT: misc partition unavailable, no storage marker"
+fi
+
 # pmsg turned out to be zapped/ignored by the vendor ramoops, so use the
 # WDT registers instead: the vendor kernel dumps them into console-ramoops
 # on the next boot.  The kernel stamps NONRST_REG with "MAIN" and INTERVAL
