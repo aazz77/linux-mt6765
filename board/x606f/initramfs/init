@@ -25,16 +25,19 @@ mount -t devtmpfs devtmpfs /dev 2>/dev/null || mount -t tmpfs tmpfs /dev 2>/dev/
 echo "INIT: dev ready"
 
 # pmsg turned out to be zapped/ignored by the vendor ramoops, so use the
-# WDT non-reset registers instead: the vendor kernel dumps them into
-# console-ramoops on the next boot.  Write "MAIN" (0x4d41494e) into
-# MTK_WDT_NONRST_REG (0x10007018).  The kernel already disabled WDT and
-# stamped NONRST_REG2 with "wdtk"; LK overwrites REG2, so REG is our marker.
+# WDT registers instead: the vendor kernel dumps them into console-ramoops
+# on the next boot.  The kernel stamps NONRST_REG with "MAIN" and INTERVAL
+# with "KERN"; userspace overwrites them with "USER"/"USRE" via /dev/mem.
+# If the vendor dump shows USER/USRE, PID1 really ran; MAIN/KERN means only
+# the kernel marker survived.
 if [ -c /dev/mem ]; then
-    printf '\0116\0111\0101\0115' > /tmp/x606f_wdt_magic.bin
-    $BB dd if=/tmp/x606f_wdt_magic.bin of=/dev/mem bs=1 seek=$((0x10007018)) conv=notrunc 2>/dev/null
-    echo "INIT: wrote WDT NONRST_REG magic via /dev/mem"
+    printf '\0122\0105\0123\0125' > /tmp/x606f_wdt_user.bin
+    $BB dd if=/tmp/x606f_wdt_user.bin of=/dev/mem bs=1 seek=$((0x10007018)) conv=notrunc 2>/dev/null
+    printf '\0125\0123\0122\0105' > /tmp/x606f_wdt_user2.bin
+    $BB dd if=/tmp/x606f_wdt_user2.bin of=/dev/mem bs=1 seek=$((0x10007010)) conv=notrunc 2>/dev/null
+    echo "INIT: wrote WDT USER markers via /dev/mem"
 else
-    echo "INIT: /dev/mem unavailable, WDT marker skipped"
+    echo "INIT: /dev/mem unavailable, WDT USER markers skipped"
 fi
 
 # Leave rich breadcrumbs for the post-mortem pstore dump

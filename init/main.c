@@ -1020,8 +1020,9 @@ static void __init x606f_quiesce_wdt(void)
 	/* WDT_NONRST_REG2: "wdtk" - early quiesce reached */
 	writel(0x7764746bU, base + 0x1c);
 
-	/* WDT_INTERVAL: "INTE" - secondary marker in case REG is cleared. */
-	writel(0x494e5445U, base + 0x10);
+	/* WDT_INTERVAL: "KERN" - secondary kernel marker; userspace overwrites
+	 * it with "USRE" if PID1 runs. */
+	writel(0x4e52454bU, base + 0x10);
 
 	/* WDT_MODE: clear EN (key 0x22000000) */
 	mode = readl(base + 0x00);
