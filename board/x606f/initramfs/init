@@ -24,6 +24,19 @@ mount -t devtmpfs devtmpfs /dev 2>/dev/null || mount -t tmpfs tmpfs /dev 2>/dev/
 [ -e /dev/tty ]     || $BB mknod /dev/tty    c 5 0 2>/dev/null
 echo "INIT: dev ready"
 
+# pmsg turned out to be zapped/ignored by the vendor ramoops, so use the
+# WDT non-reset registers instead: the vendor kernel dumps them into
+# console-ramoops on the next boot.  Write "MAIN" (0x4d41494e) into
+# MTK_WDT_NONRST_REG (0x10007018).  The kernel already disabled WDT and
+# stamped NONRST_REG2 with "wdtk"; LK overwrites REG2, so REG is our marker.
+if [ -c /dev/mem ]; then
+    printf '\0116\0111\0101\0115' > /tmp/x606f_wdt_magic.bin
+    $BB dd if=/tmp/x606f_wdt_magic.bin of=/dev/mem bs=1 seek=$((0x10007018)) conv=notrunc 2>/dev/null
+    echo "INIT: wrote WDT NONRST_REG magic via /dev/mem"
+else
+    echo "INIT: /dev/mem unavailable, WDT marker skipped"
+fi
+
 # Leave rich breadcrumbs for the post-mortem pstore dump
 echo "INIT: kernel version: $(cat /proc/version 2>/dev/null)"
 echo "INIT: cpu: $(grep -m1 'Hardware\|model name' /proc/cpuinfo 2>/dev/null)"
@@ -48,6 +61,27 @@ if [ -w /proc/x606f_dump_log ]; then
 else
     echo "INIT: /proc/x606f_dump_log unavailable"
 fi
+
+# Also mirror every breadcrumb into the pstore pmsg device.  The vendor
+# ramoops pmsg zone is append-only and survives a normal vendor boot, so
+# /sys/fs/pstore/pmsg-ramoops-0 in TWRP carries our userspace proof.
+PMSG=/dev/pmsg0
+[ -e "$PMSG" ] || $BB mknod "$PMSG" c 254 0 2>/dev/null
+{
+    echo "===== X606F MAINLINE USERSPACE PROOF ====="
+    echo "INIT: userspace started (PID1 /init running)"
+    echo "INIT: kernel: $(cat /proc/version 2>/dev/null)"
+    echo "INIT: cmdline: $(cat /proc/cmdline 2>/dev/null)"
+    echo "INIT: mem: $(grep -m1 MemTotal /proc/meminfo 2>/dev/null)"
+    echo "INIT: block devices:"
+    $BB ls -l /sys/class/block/ 2>/dev/null | $BB head -30
+    echo "INIT: mmc hosts:"
+    $BB ls -l /sys/class/mmc_host/ 2>/dev/null
+    echo "INIT: pstore:"
+    $BB ls -l /sys/fs/pstore/ 2>/dev/null
+    echo "===== END PROOF ====="
+} > "$PMSG" 2>/dev/null
+echo "INIT: wrote userspace proof to pmsg"
 
 echo "INIT: done probing, spawning shell on console"
 

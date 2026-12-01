@@ -1012,8 +1012,16 @@ static void __init x606f_quiesce_wdt(void)
 	if (!base)
 		return;
 
+	/* WDT_NONRST_REG: "MAIN" (0x4d41494e).  The vendor kernel dumps this
+	 * register into console-ramoops on the next boot.  LK clears
+	 * NONRST_REG2, so REG is the usable post-mortem marker. */
+	writel(0x4d41494eU, base + 0x18);
+
 	/* WDT_NONRST_REG2: "wdtk" - early quiesce reached */
 	writel(0x7764746bU, base + 0x1c);
+
+	/* WDT_INTERVAL: "INTE" - secondary marker in case REG is cleared. */
+	writel(0x494e5445U, base + 0x10);
 
 	/* WDT_MODE: clear EN (key 0x22000000) */
 	mode = readl(base + 0x00);
