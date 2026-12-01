@@ -57,6 +57,7 @@
 #include <linux/tick.h>
 #include <linux/sched/isolation.h>
 #include <linux/interrupt.h>
+#include <linux/kmsg_dump.h>
 #include <linux/taskstats_kern.h>
 #include <linux/delayacct.h>
 #include <linux/unistd.h>
@@ -1022,6 +1023,43 @@ static void __init x606f_quiesce_wdt(void)
 
 	iounmap(base);
 }
+
+/*
+ * X606F: post-mortem console channel.
+ *
+ * The stock vendor kernel and our mainline kernel both map the same
+ * pstore/ramoops carve-out (0x47c90000).  On every reboot the vendor kernel
+ * overwrites the "console-ramoops" zone from offset 0, so our mainline
+ * console log is gone by the time we read /sys/fs/pstore from TWRP.
+ *
+ * The "dmesg-ramoops" (record) zones are only written by kmsg_dump() on an
+ * oops/panic, which the vendor kernel never does on a normal boot.  So we
+ * expose a tiny proc file: userspace (our /init) writes a word to it once
+ * userspace is up, and we call kmsg_dump(KMSG_DUMP_OOPS) to snapshot the
+ * entire kernel log into dmesg-ramoops-N.  That record survives the reboot
+ * and can be read back from the vendor kernel's /sys/fs/pstore.
+ */
+static ssize_t x606f_dump_log_write(struct file *file, const char __user *buf,
+				    size_t count, loff_t *ppos)
+{
+	pr_warn("X606F: snapshotting kernel log to pstore dmesg-ramoops\n");
+	/* Use PANIC rather than OOPS: ramoops' default max_reason is
+	 * KMSG_DUMP_PANIC when neither max_reason nor dump_oops is given on
+	 * the cmdline, and kmsg_dump() silently skips reasons above it. */
+	kmsg_dump(KMSG_DUMP_PANIC);
+	return count;
+}
+
+static const struct proc_ops x606f_dump_log_proc_ops = {
+	.proc_write	= x606f_dump_log_write,
+};
+
+static int __init x606f_dump_log_init(void)
+{
+	proc_create("x606f_dump_log", 0200, NULL, &x606f_dump_log_proc_ops);
+	return 0;
+}
+late_initcall(x606f_dump_log_init);
 
 asmlinkage __visible __init __no_sanitize_address __noreturn __no_stack_protector
 void start_kernel(void)

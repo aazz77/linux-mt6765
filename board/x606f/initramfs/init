@@ -37,6 +37,18 @@ echo "INIT: tty devices:"
 $BB ls -l /dev/ttyS* /dev/ttyAMA* /dev/tty* 2>/dev/null | $BB head -20
 echo "INIT: pstore:"
 $BB ls -l /sys/fs/pstore/ 2>/dev/null
+
+# Snapshot the whole kernel log into dmesg-ramoops-N.  The vendor kernel
+# overwrites console-ramoops on every boot, but never touches the record
+# zones, so this survives into TWRP's /sys/fs/pstore.
+if [ -w /proc/x606f_dump_log ]; then
+    echo "INIT: triggering kmsg_dump -> dmesg-ramoops"
+    echo 1 > /proc/x606f_dump_log 2>/dev/null
+    echo "INIT: kmsg_dump triggered"
+else
+    echo "INIT: /proc/x606f_dump_log unavailable"
+fi
+
 echo "INIT: done probing, spawning shell on console"
 
 # Never let PID 1 exit (else "Attempted to kill init!" panic).
