@@ -718,6 +718,8 @@ static const struct of_device_id msdc_of_ids[] = {
 	{ .compatible = "mediatek,mt6779-mmc", .data = &mt6779_compat},
 	/* MT6765 uses the same MSDC IP generation as MT6779 */
 	{ .compatible = "mediatek,mt6765-mmc", .data = &mt6779_compat},
+	/* Stock/vendor DTB on TB-X606F uses the old generic compatible. */
+	{ .compatible = "mediatek,msdc", .data = &mt6779_compat},
 	{ .compatible = "mediatek,mt6795-mmc", .data = &mt6795_compat},
 	{ .compatible = "mediatek,mt7620-mmc", .data = &mt7620_compat},
 	{ .compatible = "mediatek,mt7622-mmc", .data = &mt7622_compat},
@@ -2934,12 +2936,20 @@ static int msdc_of_clock_parse(struct platform_device *pdev,
 	int ret;
 
 	host->src_clk = devm_clk_get(&pdev->dev, "source");
-	if (IS_ERR(host->src_clk))
-		return PTR_ERR(host->src_clk);
+	if (IS_ERR(host->src_clk)) {
+		/* Vendor DTB names it "msdcN-clock"; fall back to DT index. */
+		host->src_clk = of_clk_get(pdev->dev.of_node, 0);
+		if (IS_ERR(host->src_clk))
+			return PTR_ERR(host->src_clk);
+	}
 
 	host->h_clk = devm_clk_get(&pdev->dev, "hclk");
-	if (IS_ERR(host->h_clk))
-		return PTR_ERR(host->h_clk);
+	if (IS_ERR(host->h_clk)) {
+		/* Vendor DTB names it "msdcN-hclock"; fall back to DT index. */
+		host->h_clk = of_clk_get(pdev->dev.of_node, 1);
+		if (IS_ERR(host->h_clk))
+			return PTR_ERR(host->h_clk);
+	}
 
 	host->bus_clk = devm_clk_get_optional(&pdev->dev, "bus_clk");
 	if (IS_ERR(host->bus_clk))
