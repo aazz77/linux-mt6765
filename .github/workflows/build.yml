@@ -49,6 +49,21 @@ jobs:
           echo "cache hit: ${{ steps.ccache.outputs.cache-hit }}"
           ccache -s | head -20
 
+      - name: Refresh embedded initramfs
+        run: |
+          # CONFIG_INITRAMFS_SOURCE points at board/x606f/initramfs/ramdisk.cpio.gz,
+          # which is embedded into Image.gz at build time.  The kernel boot cmdline
+          # has no initrd= (external LK ramdisk is ignored), so this file is the
+          # ONLY initramfs that ever runs.  Regenerate it from the current init
+          # script on every build so revisions to board/x606f/initramfs/init
+          # actually take effect (fixes stale Nov-22 cpio masking all markers).
+          # Remove the old cpio first so make_initramfs.py doesn't pack it into
+          # itself (os.walk picks up every file under --src).
+          rm -f board/x606f/initramfs/ramdisk.cpio.gz
+          python3 scripts/make_initramfs.py \
+            --src board/x606f/initramfs \
+            -o board/x606f/initramfs/ramdisk.cpio.gz
+
       - name: Configure (defconfig + virt + mt6765 fragments)
         run: |
           make ARCH=arm64 LLVM=1 defconfig
