@@ -829,10 +829,22 @@ static const struct of_device_id of_match_clk_mt6765[] = {
 		.compatible = "mediatek,mt6765-apmixedsys",
 		.data = clk_mt6765_apmixed_probe,
 	}, {
+		/* Stock X606F boot DTB uses the vendor-style compatible. */
+		.compatible = "mediatek,apmixed",
+		.data = clk_mt6765_apmixed_probe,
+	}, {
 		.compatible = "mediatek,mt6765-topckgen",
 		.data = clk_mt6765_top_probe,
 	}, {
+		.compatible = "mediatek,topckgen",
+		.data = clk_mt6765_top_probe,
+	}, {
 		.compatible = "mediatek,mt6765-infracfg",
+		.data = clk_mt6765_ifr_probe,
+	}, {
+		/* infracfg_ao@10001000 in the vendor DTB is the same
+		 * block as mainline's clock-controller@10001000. */
+		.compatible = "mediatek,infracfg_ao",
 		.data = clk_mt6765_ifr_probe,
 	}, {
 		/* sentinel */
